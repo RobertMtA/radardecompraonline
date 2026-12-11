@@ -1,0 +1,36 @@
+name: Deploy a Firebase Hosting
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firebase-hosting-production
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      HOSTING_CREDENTIAL_CONFIGURED: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_COMPRARADAR_20168 != '' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - name: Avisar si falta la credencial de Hosting
+        if: env.HOSTING_CREDENTIAL_CONFIGURED != 'true'
+        run: echo '::warning::Publicación omitida. Falta FIREBASE_SERVICE_ACCOUNT_COMPRARADAR_20168 en los secretos de Actions.'
+      - uses: FirebaseExtended/action-hosting-deploy@v0
+        if: env.HOSTING_CREDENTIAL_CONFIGURED == 'true'
+        with:
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_COMPRARADAR_20168 }}
+          projectId: compraradar-20168
+          channelId: live

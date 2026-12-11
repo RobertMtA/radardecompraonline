@@ -1,0 +1,64 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // products: public editorial fields only. Required keys are validated below.
+    // articles: public editorial fields only. Drafts are readable by the admin only.
+    // adminAccess/{uid}: read-only authorization probe; no document or role is created.
+    // No personal profiles, orders, payments or client-managed roles are stored.
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'robertogaona1985@gmail.com'
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+    function text(value, min, max) { return value is string && value.size() >= min && value.size() <= max; }
+    function slug(value) { return text(value, 1, 100) && value.matches('^[a-z0-9]+(-[a-z0-9]+)*$'); }
+    function category(value) { return value in ['tecnologia', 'hogar-y-cocina', 'herramientas', 'mascotas', 'belleza']; }
+    function https(value) { return text(value, 1, 1800) && value.matches('^https://[^ @/]+/?.*$'); }
+    function picture(value) { return https(value) || (value is string && value.matches('^/images/[a-z0-9-]+[.](svg|png|webp|jpg)$')); }
+    function market(value) { return text(value, 1, 1800) && value.matches('^https://([a-zA-Z0-9-]+[.])*(mercadolibre[.]com[.]ar|mercadolibre[.]com|meli[.]la)(/.*)?$'); }
+    function price(value) { return value == null || (value is number && value > 0 && value <= 1000000000); }
+    function validProduct(p, id) {
+      return p.keys().hasAll(['id', 'title', 'category', 'excerpt', 'description', 'image', 'imageAlt', 'url', 'source', 'price', 'previousPrice', 'checkedAt', 'published', 'offer', 'featured', 'example', 'affiliate', 'updatedAt'])
+        && p.keys().hasOnly(['id', 'title', 'category', 'excerpt', 'description', 'image', 'imageAlt', 'url', 'source', 'price', 'previousPrice', 'checkedAt', 'published', 'offer', 'featured', 'example', 'affiliate', 'updatedAt'])
+        && slug(p.id) && p.id == id && text(p.title, 2, 120) && category(p.category)
+        && text(p.excerpt, 10, 400) && text(p.description, 10, 8000)
+        && picture(p.image) && text(p.imageAlt, 2, 180) && market(p.url)
+        && (p.source == '' || https(p.source)) && price(p.price) && price(p.previousPrice)
+        && (p.previousPrice == null || (p.price != null && p.previousPrice > p.price))
+        && p.checkedAt is number && p.checkedAt >= 0 && p.checkedAt <= request.time.toMillis() + 300000
+        && (p.price == null || p.checkedAt > 0)
+        && p.updatedAt is number && p.updatedAt > 0 && p.updatedAt <= request.time.toMillis() + 300000
+        && p.published is bool && p.offer is bool && p.featured is bool && p.example is bool && p.affiliate is bool
+        && (!p.example || (p.price == null && p.affiliate == false));
+    }
+    function validArticle(a, id) {
+      return a.keys().hasAll(['id', 'title', 'category', 'type', 'excerpt', 'body', 'image', 'imageAlt', 'source', 'productId', 'published', 'example', 'updatedAt'])
+        && a.keys().hasOnly(['id', 'title', 'category', 'type', 'excerpt', 'body', 'image', 'imageAlt', 'source', 'productId', 'published', 'example', 'updatedAt'])
+        && slug(a.id) && a.id == id && text(a.title, 4, 140) && category(a.category) && a.type in ['resena', 'guia']
+        && text(a.excerpt, 10, 400) && text(a.body, 40, 20000) && picture(a.image) && text(a.imageAlt, 2, 180)
+        && (a.source == '' || https(a.source)) && (a.productId == '' || slug(a.productId))
+        && a.published is bool && a.example is bool
+        && a.updatedAt is number && a.updatedAt > 0 && a.updatedAt <= request.time.toMillis() + 300000;
+    }
+    match /products/{id} {
+      allow get: if isAdmin() || resource.data.published == true;
+      allow list: if request.query.limit != null && request.query.limit <= 200 && (isAdmin() || resource.data.published == true);
+      allow create, update: if isAdmin() && validProduct(request.resource.data, id);
+      allow delete: if isAdmin();
+    }
+    match /articles/{id} {
+      allow get: if isAdmin() || resource.data.published == true;
+      allow list: if request.query.limit != null && request.query.limit <= 200 && (isAdmin() || resource.data.published == true);
+      allow create, update: if isAdmin() && validArticle(request.resource.data, id);
+      allow delete: if isAdmin();
+    }
+    match /adminAccess/{uid} { allow get: if isAdmin() && request.auth.uid == uid; }
+    // One public boolean marks completion of first-login sample initialization.
+    match /site/catalog {
+      allow get: if true;
+      allow create, update: if isAdmin() && request.resource.data.keys().hasOnly(['initialized']) && request.resource.data.initialized == true;
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
